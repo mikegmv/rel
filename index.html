@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>nRF52 6-Relay BLE Controller</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --on: #22c55e;
+    --off: #64748b;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+  }
+  h1 {
+    font-size: 1.5rem;
+    margin: 0 0 4px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .subtitle { color: var(--muted); font-size: .85rem; margin-bottom: 20px; }
+  .container { max-width: 720px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button {
+    background: var(--accent);
+    color: #0b1220;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: .9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity .15s, transform .05s;
+  }
+  button:hover:not(:disabled) { opacity: .9; }
+  button:active:not(:disabled) { transform: scale(.98); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button.secondary { background: #475569; color: var(--text); }
+  button.danger { background: var(--danger); color: #fff; }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: .85rem;
+    color: var(--muted);
+  }
+  .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--off);
+    box-shadow: 0 0 0 3px rgba(100,116,139,.2);
+  }
+  .dot.connected { background: var(--on); box-shadow: 0 0 0 3px rgba(34,197,94,.25); }
+  .dot.busy { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,.25); }
+
+  .relays {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .relay {
+    background: #0b1220;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .relay-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .relay-title { font-weight: 600; font-size: .95rem; }
+  .relay-pin { color: var(--muted); font-size: .75rem; font-family: monospace; }
+  .relay-state {
+    font-size: .8rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(100,116,139,.2);
+    color: var(--muted);
+  }
+  .relay-state.on {
+    background: rgba(34,197,94,.2);
+    color: var(--on);
+  }
+  .relay-actions { display: flex; gap: 8px; }
+  .relay-actions button { flex: 1; padding: 8px; font-size: .8rem; }
+
+  .log {
+    background: #0b1220;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    height: 160px;
+    overflow-y: auto;
+    font-family: ui-monospace, monospace;
+    font-size: .78rem;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .log-entry { white-space: pre-wrap; word-break: break-all; }
+  .log-entry.tx { color: #38bdf8; }
+  .log-entry.rx { color: #22c55e; }
+  .log-entry.err { color: #ef4444; }
+  .log-entry.info { color: #94a3b8; }
+
+  .ota-warning {
+    font-size: .8rem;
+    color: #fbbf24;
+    background: rgba(251,191,36,.1);
+    border: 1px solid rgba(251,191,36,.3);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: 12px;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>⚡ nRF52 6-Relay BLE</h1>
+  <div class="subtitle">Управление 6 реле (P0.12–P0.17) через Web Bluetooth</div>
+
+  <!-- Подключение -->
+  <div class="card">
+    <div class="row">
+      <button id="btnConnect">Подключиться</button>
+      <button id="btnDisconnect" class="secondary" disabled>Отключиться</button>
+      <button id="btnRefresh" class="secondary" disabled>Прочитать все состояния</button>
+      <span class="status">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Не подключено</span>
+      </span>
+    </div>
+  </div>
+
+  <!-- Реле -->
+  <div class="card" id="relayCard">
+    <div class="row" style="justify-content: space-between;">
+      <strong>Реле</strong>
+      <button id="btnAllOff" class="secondary" disabled>Всё OFF</button>
+    </div>
+    <div class="relays" id="relays">
+      <!-- Заполняется скриптом -->
+    </div>
+  </div>
+
+  <!-- OTA -->
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <strong>OTA DFU</strong>
+      <button id="btnOta" class="danger" disabled>Перейти в OTA DFU</button>
+    </div>
+    <div class="ota-warning">
+      ⚠️ После отправки команды устройство сбросится и перейдёт в режим загрузчика.
+      BLE-соединение будет потеряно. Убедитесь, что рядом есть SWD-программатор
+      для восстановления в случае сбоя.
+    </div>
+  </div>
+
+  <!-- Лог -->
+  <div class="card">
+    <strong style="display:block; margin-bottom:8px;">Журнал</strong>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<script>
+// ==================== Константы ====================
+// UUID сервиса и характеристики BLE UART (Adafruit Bluefruit)
+const UART_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const UART_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // запись (в устройство)
+const UART_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // notify (от устройства)
+
+const RELAY_COUNT = 6;
+
+// ==================== Состояние ====================
+let device = null;
+let server = null;
+let rxChar = null; // write
+let txChar = null; // notify
+let relayState = new Array(RELAY_COUNT).fill(false);
+let rxBuffer = '';
+let isConnected = false;
+
+// ==================== DOM ====================
+const btnConnect = document.getElementById('btnConnect');
+const btnDisconnect = document.getElementById('btnDisconnect');
+const btnRefresh = document.getElementById('btnRefresh');
+const btnAllOff = document.getElementById('btnAllOff');
+const btnOta = document.getElementById('btnOta');
+const statusDot = document.getElementById('statusDot');
+const statusText = document.getElementById('statusText');
+const logEl = document.getElementById('log');
+const relaysEl = document.getElementById('relays');
+
+// ==================== Журнал ====================
+function log(msg, cls = 'info') {
+  const time = new Date().toLocaleTimeString('ru-RU', { hour12: false });
+  const div = document.createElement('div');
+  div.className = `log-entry ${cls}`;
+  div.textContent = `[${time}] ${msg}`;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// ==================== UI реле ====================
+function buildRelayUI() {
+  relaysEl.innerHTML = '';
+  for (let i = 0; i < RELAY_COUNT; i++) {
+    const card = document.createElement('div');
+    card.className = 'relay';
+    card.innerHTML = `
+      <div class="relay-header">
+        <div>
+          <div class="relay-title">Реле ${i + 1}</div>
+          <div class="relay-pin">P0.${12 + i}</div>
+        </div>
+        <span class="relay-state" id="state-${i}">OFF</span>
+      </div>
+      <div class="relay-actions">
+        <button class="secondary" data-action="on" data-idx="${i}">ON</button>
+        <button class="secondary" data-action="off" data-idx="${i}">OFF</button>
+        <button class="secondary" data-action="toggle" data-idx="${i}">Toggle</button>
+      </div>
+    `;
+    relaysEl.appendChild(card);
+  }
+  // Обработчики
+  relaysEl.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.idx, 10);
+      const action = btn.dataset.action;
+      if (!isConnected) return;
+      if (action === 'on') sendCommand(String.fromCharCode('a'.charCodeAt(0) + idx));
+      else if (action === 'off') sendCommand(String.fromCharCode('A'.charCodeAt(0) + idx));
+      else if (action === 'toggle') sendCommand(String(idx + 1));
+    });
+  });
+}
+
+function updateRelayUI(idx, state) {
+  relayState[idx] = state;
+  const el = document.getElementById(`state-${idx}`);
+  if (!el) return;
+  el.textContent = state ? 'ON' : 'OFF';
+  el.classList.toggle('on', state);
+}
+
+function updateAllRelayUI() {
+  for (let i = 0; i < RELAY_COUNT; i++) updateRelayUI(i, relayState[i]);
+}
+
+// ==================== WebBLE ====================
+async function connect() {
+  if (!navigator.bluetooth) {
+    log('Web Bluetooth не поддерживается этим браузером. Используйте Chrome/Edge.', 'err');
+    return;
+  }
+
+  try {
+    log('Запрос устройства...', 'info');
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'nRF52_6Relay' }],
+      optionalServices: [UART_SERVICE_UUID]
+    });
+
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+
+    log('Подключение к GATT-серверу...', 'info');
+    server = await device.gatt.connect();
+
+    log('Получение UART-сервиса...', 'info');
+    const service = await server.getPrimaryService(UART_SERVICE_UUID);
+
+    rxChar = await service.getCharacteristic(UART_RX_CHAR_UUID);
+    txChar = await service.getCharacteristic(UART_TX_CHAR_UUID);
+
+    log('Подписка на уведомления TX...', 'info');
+    await txChar.startNotifications();
+    txChar.addEventListener('characteristicvaluechanged', onNotification);
+
+    isConnected = true;
+    setConnectedUI(true);
+    log('Подключено к ' + device.name, 'info');
+
+    // Запросить текущие состояния
+    setTimeout(() => sendCommand('s'), 300);
+
+  } catch (err) {
+    log('Ошибка подключения: ' + err.message, 'err');
+    cleanup();
+  }
+}
+
+function onDisconnected() {
+  log('Устройство отключено', 'info');
+  cleanup();
+}
+
+function cleanup() {
+  isConnected = false;
+  rxChar = null;
+  txChar = null;
+  server = null;
+  device = null;
+  setConnectedUI(false);
+}
+
+function setConnectedUI(connected) {
+  statusDot.classList.toggle('connected', connected);
+  statusText.textContent = connected ? 'Подключено' : 'Не подключено';
+  btnConnect.disabled = connected;
+  btnDisconnect.disabled = !connected;
+  btnRefresh.disabled = !connected;
+  btnAllOff.disabled = !connected;
+  btnOta.disabled = !connected;
+}
+
+async function disconnect() {
+  if (device && device.gatt.connected) {
+    device.gatt.disconnect();
+  }
+  cleanup();
+}
+
+// ==================== Обмен данными ====================
+async function sendCommand(cmd) {
+  if (!isConnected || !rxChar) {
+    log('Не подключено', 'err');
+    return;
+  }
+  try {
+    const data = new TextEncoder().encode(cmd);
+    await rxChar.writeValue(data);
+    log('TX: "' + cmd + '"', 'tx');
+  } catch (err) {
+    log('Ошибка отправки: ' + err.message, 'err');
+  }
+}
+
+function onNotification(event) {
+  const value = event.target.value;
+  const text = new TextDecoder().decode(value);
+  log('RX: ' + JSON.stringify(text), 'rx');
+
+  rxBuffer += text;
+  processRxBuffer();
+}
+
+// ==================== Разбор ответов ====================
+// Устройство отвечает:
+//   "1" / "0"  — состояние отдельного реле (после toggle/on/off)
+//   "101010"   — все 6 состояний (после 's')
+//   "Entering OTA DFU..." — текст перед сбросом
+function processRxBuffer() {
+  // Если пришло сообщение OTA — просто логируем и выходим
+  if (rxBuffer.includes('Entering OTA')) {
+    log('Устройство уходит в OTA DFU...', 'info');
+    rxBuffer = '';
+    // Через некоторое время соединение разорвётся само
+    return;
+  }
+
+  // Ищем 6-битную строку состояний
+  const fullMatch = rxBuffer.match(/([01]{6})/);
+  if (fullMatch) {
+    const bits = fullMatch[1];
+    for (let i = 0; i < RELAY_COUNT; i++) {
+      updateRelayUI(i, bits[i] === '1');
+    }
+    rxBuffer = rxBuffer.replace(fullMatch[0], '');
+    return;
+  }
+
+  // Одиночный бит — состояние одного реле (не знаем какого,
+  // поэтому просто запрашиваем полное состояние для синхронизации)
+  if (/^[01]+$/.test(rxBuffer.trim())) {
+    // Если накопилось ровно 6 — уже обработано выше.
+    // Иначе — запросим полное состояние.
+    if (rxBuffer.length >= 1) {
+      rxBuffer = '';
+      // Небольшая задержка, чтобы не спамить
+      setTimeout(() => { if (isConnected) sendCommand('s'); }, 100);
+    }
+    return;
+  }
+
+  // Неизвестный текст — очищаем буфер, чтобы не разрастался
+  if (rxBuffer.length > 64) rxBuffer = '';
+}
+
+// ==================== OTA ====================
+async function enterOta() {
+  if (!isConnected) return;
+  if (!confirm('Перейти в OTA DFU? Устройство сбросится и отключится от BLE.')) return;
+  log('Отправка команды OTA...', 'info');
+  await sendCommand('O');
+  // Через некоторое время устройство отключится
+}
+
+// ==================== Инициализация ====================
+buildRelayUI();
+setConnectedUI(false);
+
+btnConnect.addEventListener('click', connect);
+btnDisconnect.addEventListener('click', disconnect);
+btnRefresh.addEventListener('click', () => sendCommand('s'));
+btnAllOff.addEventListener('click', async () => {
+  // Отправляем OFF для всех 6 реле
+  for (let i = 0; i < RELAY_COUNT; i++) {
+    await sendCommand(String.fromCharCode('A'.charCodeAt(0) + i));
+    await new Promise(r => setTimeout(r, 30));
+  }
+  setTimeout(() => sendCommand('s'), 150);
+});
+btnOta.addEventListener('click', enterOta);
+
+log('Готово. Нажмите «Подключиться».', 'info');
+</script>
+</body>
+</html>
