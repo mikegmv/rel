@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>nRF52 6-Relay BLE Controller</title>
+<title>nRF52 5-Relay BLE Controller</title>
 <style>
   :root {
     --bg: #0f172a;
@@ -110,6 +110,92 @@
   .relay-actions { display: flex; gap: 8px; }
   .relay-actions button { flex: 1; padding: 8px; font-size: .8rem; }
 
+  .slider-card {
+    background: #0b1220;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    margin-top: 12px;
+  }
+  .slider-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .slider-title { font-weight: 600; font-size: .95rem; }
+  .slider-value {
+    font-family: monospace;
+    font-size: .9rem;
+    color: var(--accent);
+    background: rgba(56,189,248,.1);
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .slider-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .slider-controls button {
+    padding: 10px 14px;
+    font-size: 1rem;
+    min-width: 44px;
+    background: #475569;
+    color: var(--text);
+  }
+  .slider-controls button:disabled { opacity: .3; }
+  input[type="range"] {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 8px;
+    background: #334155;
+    border-radius: 4px;
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid #0b1220;
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid #0b1220;
+  }
+  input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
+  .slider-bits {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    justify-content: center;
+  }
+  .bit-indicator {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: .7rem;
+    color: var(--muted);
+  }
+  .bit-dot {
+    width: 16px; height: 16px; border-radius: 50%;
+    background: var(--off);
+    transition: background .15s;
+  }
+  .bit-dot.on { background: var(--on); box-shadow: 0 0 0 3px rgba(34,197,94,.25); }
+
   .log {
     background: #0b1220;
     border: 1px solid var(--border);
@@ -142,10 +228,9 @@
 </head>
 <body>
 <div class="container">
-  <h1>⚡ nRF52 6-Relay BLE</h1>
-  <div class="subtitle">Управление 6 реле (P0.12–P0.17) через Web Bluetooth</div>
+  <h1>⚡ nRF52 5-Relay BLE</h1>
+  <div class="subtitle">Управление реле r0–r4 через Web Bluetooth (r4 — общее, r0–r3 — резисторы, little endian: r3 r2 r1 r0)</div>
 
-  <!-- Подключение -->
   <div class="card">
     <div class="row">
       <button id="btnConnect">Подключиться</button>
@@ -158,18 +243,32 @@
     </div>
   </div>
 
-  <!-- Реле -->
-  <div class="card" id="relayCard">
-    <div class="row" style="justify-content: space-between;">
-      <strong>Реле</strong>
-      <button id="btnAllOff" class="secondary" disabled>Всё OFF</button>
+  <div class="card" id="sliderCard">
+    <div class="slider-header">
+      <strong>Резисторы (r0–r3)</strong>
+      <span class="slider-value" id="sliderValue">0</span>
     </div>
-    <div class="relays" id="relays">
-      <!-- Заполняется скриптом -->
+    <div class="slider-controls">
+      <button id="btnSliderMinus" class="secondary" disabled>◀</button>
+      <input type="range" id="slider" min="0" max="15" value="0" step="1" disabled>
+      <button id="btnSliderPlus" class="secondary" disabled>▶</button>
+    </div>
+    <div class="slider-bits" id="sliderBits">
+      <div class="bit-indicator"><span class="bit-dot" id="bit-3"></span><span>r3</span></div>
+      <div class="bit-indicator"><span class="bit-dot" id="bit-2"></span><span>r2</span></div>
+      <div class="bit-indicator"><span class="bit-dot" id="bit-1"></span><span>r1</span></div>
+      <div class="bit-indicator"><span class="bit-dot" id="bit-0"></span><span>r0</span></div>
     </div>
   </div>
 
-  <!-- OTA -->
+  <div class="card" id="relayCard">
+    <div class="row" style="justify-content: space-between;">
+      <strong>Ручное управление</strong>
+      <button id="btnAllOff" class="secondary" disabled>Всё OFF</button>
+    </div>
+    <div class="relays" id="relays"></div>
+  </div>
+
   <div class="card">
     <div class="row" style="justify-content: space-between;">
       <strong>OTA DFU</strong>
@@ -182,7 +281,6 @@
     </div>
   </div>
 
-  <!-- Лог -->
   <div class="card">
     <strong style="display:block; margin-bottom:8px;">Журнал</strong>
     <div class="log" id="log"></div>
@@ -191,21 +289,30 @@
 
 <script>
 // ==================== Константы ====================
-// UUID сервиса и характеристики BLE UART (Adafruit Bluefruit)
 const UART_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-const UART_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // запись (в устройство)
-const UART_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // notify (от устройства)
+const UART_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const UART_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 
-const RELAY_COUNT = 6;
+const RELAY_COUNT = 5;
+const RESISTOR_COUNT = 4;
+const COMMON_RELAY_INDEX = 4;
+
+const CMD_DELAY_MS = 100;
+const GATT_TIMEOUT_MS = 3000; // страховка от зависшей GATT-операции
 
 // ==================== Состояние ====================
 let device = null;
 let server = null;
-let rxChar = null; // write
-let txChar = null; // notify
+let rxChar = null;
+let txChar = null;
 let relayState = new Array(RELAY_COUNT).fill(false);
 let rxBuffer = '';
 let isConnected = false;
+let sliderValue = 0;
+
+// Очередь отправки команд
+let cmdQueue = [];
+let isProcessingQueue = false;
 
 // ==================== DOM ====================
 const btnConnect = document.getElementById('btnConnect');
@@ -217,6 +324,10 @@ const statusDot = document.getElementById('statusDot');
 const statusText = document.getElementById('statusText');
 const logEl = document.getElementById('log');
 const relaysEl = document.getElementById('relays');
+const slider = document.getElementById('slider');
+const sliderValueEl = document.getElementById('sliderValue');
+const btnSliderMinus = document.getElementById('btnSliderMinus');
+const btnSliderPlus = document.getElementById('btnSliderPlus');
 
 // ==================== Журнал ====================
 function log(msg, cls = 'info') {
@@ -228,17 +339,75 @@ function log(msg, cls = 'info') {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+// ==================== Утилиты ====================
+function delay(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
+function getBit(value, idx) {
+  return (value >> idx) & 1;
+}
+
+function setBit(value, idx, bit) {
+  if (bit) return value | (1 << idx);
+  return value & ~(1 << idx);
+}
+
+// ==================== Очередь команд ====================
+// Все команды ставятся в очередь. Единая функция-обработчик отправляет
+// их строго по одной, ждёт завершения GATT-операции и делает паузу после каждой.
+function enqueueCommand(cmd, { silent = false } = {}) {
+  cmdQueue.push({ cmd, silent });
+  if (!isProcessingQueue) processQueue();
+}
+
+async function processQueue() {
+  if (isProcessingQueue) return;
+  isProcessingQueue = true;
+
+  while (cmdQueue.length > 0) {
+    if (!isConnected || !rxChar) {
+      cmdQueue.length = 0;
+      break;
+    }
+    const { cmd } = cmdQueue.shift();
+    await sendCommandRaw(cmd);
+    await delay(CMD_DELAY_MS);
+  }
+
+  isProcessingQueue = false;
+}
+
+// Отправка одной команды с ожиданием завершения GATT-операции.
+// Используем таймаут, чтобы не зависнуть навсегда, если GATT подвис.
+async function sendCommandRaw(cmd) {
+  if (!isConnected || !rxChar) return;
+  try {
+    const data = new TextEncoder().encode(cmd);
+    await Promise.race([
+      rxChar.writeValue(data),
+      delay(GATT_TIMEOUT_MS).then(() => { throw new Error('GATT timeout'); })
+    ]);
+    log('TX: "' + cmd + '"', 'tx');
+  } catch (err) {
+    log('Ошибка отправки "' + cmd + '": ' + err.message, 'err');
+    // Не сбрасываем соединение, просто пропускаем команду
+  }
+}
+
 // ==================== UI реле ====================
 function buildRelayUI() {
   relaysEl.innerHTML = '';
   for (let i = 0; i < RELAY_COUNT; i++) {
+    const isCommon = i === COMMON_RELAY_INDEX;
     const card = document.createElement('div');
     card.className = 'relay';
+    const pin = 12 + i;
     card.innerHTML = `
       <div class="relay-header">
         <div>
-          <div class="relay-title">Реле ${i + 1}</div>
-          <div class="relay-pin">P0.${12 + i}</div>
+          <div class="relay-title">Реле r${i}${isCommon ? ' (общее)' : ''}</div>
+          <div class="relay-pin">P0.${pin}</div>
         </div>
         <span class="relay-state" id="state-${i}">OFF</span>
       </div>
@@ -250,15 +419,16 @@ function buildRelayUI() {
     `;
     relaysEl.appendChild(card);
   }
-  // Обработчики
   relaysEl.querySelectorAll('button').forEach(btn => {
     btn.addEventListener('click', () => {
       const idx = parseInt(btn.dataset.idx, 10);
       const action = btn.dataset.action;
       if (!isConnected) return;
-      if (action === 'on') sendCommand(String.fromCharCode('a'.charCodeAt(0) + idx));
-      else if (action === 'off') sendCommand(String.fromCharCode('A'.charCodeAt(0) + idx));
-      else if (action === 'toggle') sendCommand(String(idx + 1));
+      let cmd;
+      if (action === 'on') cmd = String.fromCharCode('a'.charCodeAt(0) + idx);
+      else if (action === 'off') cmd = String.fromCharCode('A'.charCodeAt(0) + idx);
+      else if (action === 'toggle') cmd = String(idx + 1);
+      if (cmd) enqueueCommand(cmd);
     });
   });
 }
@@ -269,10 +439,50 @@ function updateRelayUI(idx, state) {
   if (!el) return;
   el.textContent = state ? 'ON' : 'OFF';
   el.classList.toggle('on', state);
+
+  if (idx < RESISTOR_COUNT) {
+    sliderValue = setBit(sliderValue, idx, state ? 1 : 0);
+    updateSliderUI();
+  }
 }
 
 function updateAllRelayUI() {
   for (let i = 0; i < RELAY_COUNT; i++) updateRelayUI(i, relayState[i]);
+}
+
+// ==================== Ползунок ====================
+function updateSliderUI() {
+  slider.value = sliderValue;
+  sliderValueEl.textContent = sliderValue;
+  for (let i = 0; i < RESISTOR_COUNT; i++) {
+    const bit = getBit(sliderValue, i);
+    const dot = document.getElementById(`bit-${i}`);
+    if (dot) dot.classList.toggle('on', bit === 1);
+  }
+}
+
+// Устанавливает значение ползунка и ставит команды r0–r3 в очередь.
+// Возвращает управление сразу — команды выполнятся последовательно.
+function setSliderValue(val, send = true) {
+  val = Math.max(0, Math.min(15, val));
+  if (val === sliderValue) return;
+  sliderValue = val;
+  updateSliderUI();
+
+  for (let i = 0; i < RESISTOR_COUNT; i++) {
+    const bit = getBit(sliderValue, i);
+    updateRelayUI(i, bit === 1);
+  }
+
+  if (send && isConnected) {
+    for (let i = 0; i < RESISTOR_COUNT; i++) {
+      const bit = getBit(sliderValue, i);
+      const cmd = bit
+        ? String.fromCharCode('a'.charCodeAt(0) + i)
+        : String.fromCharCode('A'.charCodeAt(0) + i);
+      enqueueCommand(cmd);
+    }
+  }
 }
 
 // ==================== WebBLE ====================
@@ -308,8 +518,7 @@ async function connect() {
     setConnectedUI(true);
     log('Подключено к ' + device.name, 'info');
 
-    // Запросить текущие состояния
-    setTimeout(() => sendCommand('s'), 300);
+    enqueueCommand('s');
 
   } catch (err) {
     log('Ошибка подключения: ' + err.message, 'err');
@@ -328,6 +537,8 @@ function cleanup() {
   txChar = null;
   server = null;
   device = null;
+  cmdQueue.length = 0;
+  isProcessingQueue = false;
   setConnectedUI(false);
 }
 
@@ -339,6 +550,9 @@ function setConnectedUI(connected) {
   btnRefresh.disabled = !connected;
   btnAllOff.disabled = !connected;
   btnOta.disabled = !connected;
+  slider.disabled = !connected;
+  btnSliderMinus.disabled = !connected;
+  btnSliderPlus.disabled = !connected;
 }
 
 async function disconnect() {
@@ -348,21 +562,7 @@ async function disconnect() {
   cleanup();
 }
 
-// ==================== Обмен данными ====================
-async function sendCommand(cmd) {
-  if (!isConnected || !rxChar) {
-    log('Не подключено', 'err');
-    return;
-  }
-  try {
-    const data = new TextEncoder().encode(cmd);
-    await rxChar.writeValue(data);
-    log('TX: "' + cmd + '"', 'tx');
-  } catch (err) {
-    log('Ошибка отправки: ' + err.message, 'err');
-  }
-}
-
+// ==================== Уведомления ====================
 function onNotification(event) {
   const value = event.target.value;
   const text = new TextDecoder().decode(value);
@@ -373,44 +573,42 @@ function onNotification(event) {
 }
 
 // ==================== Разбор ответов ====================
-// Устройство отвечает:
-//   "1" / "0"  — состояние отдельного реле (после toggle/on/off)
-//   "101010"   — все 6 состояний (после 's')
-//   "Entering OTA DFU..." — текст перед сбросом
 function processRxBuffer() {
-  // Если пришло сообщение OTA — просто логируем и выходим
   if (rxBuffer.includes('Entering OTA')) {
     log('Устройство уходит в OTA DFU...', 'info');
     rxBuffer = '';
-    // Через некоторое время соединение разорвётся само
     return;
   }
 
-  // Ищем 6-битную строку состояний
-  const fullMatch = rxBuffer.match(/([01]{6})/);
+  // Ответ устройства: 5 или 6 бит (r0..r5). Берём первые 5, шестой игнорируем.
+  // Порядок битов в строке: r0,r1,r2,r3,r4,(r5).
+  const fullMatch = rxBuffer.match(/([01]{5,6})/);
   if (fullMatch) {
     const bits = fullMatch[1];
-    for (let i = 0; i < RELAY_COUNT; i++) {
+    const n = Math.min(bits.length, RELAY_COUNT);
+    for (let i = 0; i < n; i++) {
       updateRelayUI(i, bits[i] === '1');
     }
+    // Пересобрать sliderValue из r0..r3 (little endian)
+    let newSlider = 0;
+    for (let i = 0; i < RESISTOR_COUNT; i++) {
+      if (bits[i] === '1') newSlider = setBit(newSlider, i, 1);
+    }
+    sliderValue = newSlider;
+    updateSliderUI();
     rxBuffer = rxBuffer.replace(fullMatch[0], '');
     return;
   }
 
-  // Одиночный бит — состояние одного реле (не знаем какого,
-  // поэтому просто запрашиваем полное состояние для синхронизации)
+  // Одиночный бит — состояние одного реле; запросим полное состояние
   if (/^[01]+$/.test(rxBuffer.trim())) {
-    // Если накопилось ровно 6 — уже обработано выше.
-    // Иначе — запросим полное состояние.
     if (rxBuffer.length >= 1) {
       rxBuffer = '';
-      // Небольшая задержка, чтобы не спамить
-      setTimeout(() => { if (isConnected) sendCommand('s'); }, 100);
+      enqueueCommand('s');
     }
     return;
   }
 
-  // Неизвестный текст — очищаем буфер, чтобы не разрастался
   if (rxBuffer.length > 64) rxBuffer = '';
 }
 
@@ -419,26 +617,40 @@ async function enterOta() {
   if (!isConnected) return;
   if (!confirm('Перейти в OTA DFU? Устройство сбросится и отключится от BLE.')) return;
   log('Отправка команды OTA...', 'info');
-  await sendCommand('O');
-  // Через некоторое время устройство отключится
+  enqueueCommand('O');
 }
 
 // ==================== Инициализация ====================
 buildRelayUI();
 setConnectedUI(false);
+updateSliderUI();
 
 btnConnect.addEventListener('click', connect);
 btnDisconnect.addEventListener('click', disconnect);
-btnRefresh.addEventListener('click', () => sendCommand('s'));
-btnAllOff.addEventListener('click', async () => {
-  // Отправляем OFF для всех 6 реле
+btnRefresh.addEventListener('click', () => enqueueCommand('s'));
+
+btnAllOff.addEventListener('click', () => {
   for (let i = 0; i < RELAY_COUNT; i++) {
-    await sendCommand(String.fromCharCode('A'.charCodeAt(0) + i));
-    await new Promise(r => setTimeout(r, 30));
+    enqueueCommand(String.fromCharCode('A'.charCodeAt(0) + i));
   }
-  setTimeout(() => sendCommand('s'), 150);
+  sliderValue = 0;
+  updateSliderUI();
+  enqueueCommand('s');
 });
+
 btnOta.addEventListener('click', enterOta);
+
+slider.addEventListener('input', () => {
+  setSliderValue(parseInt(slider.value, 10), true);
+});
+
+btnSliderMinus.addEventListener('click', () => {
+  setSliderValue(sliderValue - 1, true);
+});
+
+btnSliderPlus.addEventListener('click', () => {
+  setSliderValue(sliderValue + 1, true);
+});
 
 log('Готово. Нажмите «Подключиться».', 'info');
 </script>
