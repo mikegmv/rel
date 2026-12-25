@@ -495,7 +495,7 @@ async function connect() {
   try {
     log('Запрос устройства...', 'info');
     device = await navigator.bluetooth.requestDevice({
-      filters: [{ namePrefix: 'nRF52_6Relay' }],
+      acceptAllDevices: true,
       optionalServices: [UART_SERVICE_UUID]
     });
 
